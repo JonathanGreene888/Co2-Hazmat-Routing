@@ -51,6 +51,7 @@ dependencies {
     androidTestImplementation(libs.androidx.ui.test.junit4)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
     debugImplementation(libs.androidx.compose.ui.tooling)
+    // Mapbox Dependencies
     implementation(libs.mapbox.android)
     implementation(libs.mapbox.compose)
     // Room Database Dependencies

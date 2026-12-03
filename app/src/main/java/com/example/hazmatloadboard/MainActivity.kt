@@ -32,6 +32,39 @@ import com.mapbox.maps.dsl.cameraOptions
 import com.mapbox.maps.extension.compose.MapboxMap
 import com.mapbox.maps.extension.compose.animation.viewport.rememberMapViewportState
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.clickable
+
+// gps card imports
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.HorizontalDivider
+
+import androidx.compose.ui.graphics.Color
+import com.mapbox.maps.extension.compose.annotation.generated.PolylineAnnotation
+// imports must be at the top of the file or else it wont read them
+
+data class PlaceSuggestion(
+    val name: String,
+    val address: String,
+    val point: Point
+)
+
+data class RouteResult(
+    val routePoints: List<Point>,
+    val steps: List<String>,
+    val distanceMiles: Double,
+    val durationMinutes: Int
+)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -70,12 +103,26 @@ fun MainScreenContainer() {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
 
-    // State to hold coordinates for both text readout and Mapbox camera
+    // Hold coordinates for text box and camera
     var locationText by remember { mutableStateOf("Location: Not Requested Yet") }
     var currentLat by remember { mutableDoubleStateOf(39.86804) }
     var currentLng by remember { mutableDoubleStateOf(-104.9719233) }
 
-    // Mapbox viewport state centered on Thornton/Denver metro by default
+    // Mapbox start and end points
+    var startQuery by remember { mutableStateOf("") }
+    var endQuery by remember { mutableStateOf("") }
+    var startPoint by remember { mutableStateOf<Point?>(null) }
+    var endPoint by remember { mutableStateOf<Point?>(null) }
+
+
+    var suggestions by remember { mutableStateOf<List<PlaceSuggestion>>(emptyList()) }
+
+    // keeps track if user is typing in "start" or "end" box
+    var activeField by remember { mutableStateOf("start") }
+
+    var currentRoute by remember { mutableStateOf<RouteResult?>(null) }
+
+    // Mapbox viewport centered at Thornton/Denver on  start
     val mapViewportState = rememberMapViewportState {
         setCameraOptions {
             center(Point.fromLngLat(currentLng, currentLat))
@@ -83,7 +130,20 @@ fun MainScreenContainer() {
         }
     }
 
-    // Fly map camera whenever live GPS coordinates update
+    // Grab possible locations as the user types them
+    LaunchedEffect(startQuery, endQuery, activeField) {
+        val query = if (activeField == "start") startQuery else endQuery
+        val alreadySelected = if (activeField == "start") startPoint != null else endPoint != null
+
+        if (query.length >= 3 && !alreadySelected && !query.startsWith("Current GPS")) {
+            delay(300)
+            suggestions = searchMapboxPlaces(context, query, currentLng, currentLat)
+        } else {
+            suggestions = emptyList()
+        }
+    }
+
+    // move map camera whenever live GPS coordinates update
     LaunchedEffect(currentLat, currentLng) {
         if (currentLat != 0.0 || currentLng != 0.0) {
             mapViewportState.flyTo(
@@ -95,7 +155,7 @@ fun MainScreenContainer() {
         }
     }
 
-    // Helper to update UI state and persist the GPS point to Room offline storage
+    // Helper to update UI state and keep the GPS point to Room offline storage
     val handleLocationUpdate: (Double, Double) -> Unit = { lat, lng ->
         locationText = "Lat: $lat\nLng: $lng"
         if (lat != 0.0 || lng != 0.0) {
@@ -114,7 +174,7 @@ fun MainScreenContainer() {
         }
     }
 
-    // Modern Compose permission launcher handler
+    // Modern Jetpack Compose permission launcher handler
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { permissions ->
@@ -135,13 +195,125 @@ fun MainScreenContainer() {
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            // Full-screen Mapbox Map
+            // Full screen Mapbox Map for easy navigation
             MapboxMap(
                 modifier = Modifier.fillMaxSize(),
                 mapViewportState = mapViewportState
-            )
+            ) {
+                currentRoute?.let { route ->
+                    if (route.routePoints.size >= 2) {
+                        PolylineAnnotation(
+                            points = route.routePoints
+                        ) {
+                            lineColor = Color(0xFF1E88E5)
+                            lineWidth = 6.0
+                        }
+                    }
+                }
+            }
 
-            // Floating GPS Control Card at the bottom
+            // Start / End Route Card at the top
+            Card(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(16.dp)
+                    .fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = startQuery,
+                        onValueChange = {
+                            startQuery = it
+                            activeField = "start"
+                            startPoint = null
+                        },
+                        label = { Text("Start Location") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        trailingIcon = {
+                            TextButton(onClick = {
+                                startQuery = "Current GPS (${String.format("%.4f", currentLat)}, ${String.format("%.4f", currentLng)})"
+                                startPoint = Point.fromLngLat(currentLng, currentLat)
+                                suggestions = emptyList()
+                            }) {
+                                Text("GPS")
+                            }
+                        }
+                    )
+
+                    OutlinedTextField(
+                        value = endQuery,
+                        onValueChange = {
+                            endQuery = it
+                            activeField = "end"
+                            endPoint = null
+                        },
+                        label = { Text("End Location") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    // Autocomplete suggestions dropdown for addresses
+                    if (suggestions.isNotEmpty()) {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 180.dp)
+                        ) {
+                            items(suggestions) { suggestion ->
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            if (activeField == "start") {
+                                                startQuery = suggestion.name
+                                                startPoint = suggestion.point
+                                            } else {
+                                                endQuery = suggestion.name
+                                                endPoint = suggestion.point
+                                            }
+                                            suggestions = emptyList()
+                                        }
+                                        .padding(vertical = 8.dp, horizontal = 4.dp)
+                                ) {
+                                    Text(
+                                        text = suggestion.name,
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
+                                    if (suggestion.address.isNotBlank()) {
+                                        Text(
+                                            text = suggestion.address,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                HorizontalDivider()
+                            }
+                        }
+                    }
+
+                    Button(
+                        onClick = {
+                            Log.d("HazmatRoute", "Start: $startPoint | End: $endPoint")
+                            val start = startPoint
+                            val end = endPoint
+                            if (start != null && end != null) {
+                                coroutineScope.launch {
+                                    currentRoute = fetchMapboxDirections(context, start, end)
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = startPoint != null && endPoint != null
+                    ) {
+                        Text("Calculate Hazmat Route")
+                    }
+                }
+            }
             Card(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -158,6 +330,31 @@ fun MainScreenContainer() {
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(text = locationText)
+                    // Display Step by Step Directions
+                    currentRoute?.let { route ->
+                        Spacer(modifier = Modifier.height(8.dp))
+                        HorizontalDivider()
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = String.format("Route: %.1f mi • %d min", route.distanceMiles, route.durationMinutes),
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 140.dp)
+                                .padding(top = 4.dp)
+                        ) {
+                            items(route.steps) { step ->
+                                Text(
+                                    text = step,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.padding(vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+
                     Spacer(modifier = Modifier.height(12.dp))
 
                     Button(onClick = {
@@ -171,7 +368,7 @@ fun MainScreenContainer() {
                         )
 
                         if (fineCheck == PackageManager.PERMISSION_GRANTED || coarseCheck == PackageManager.PERMISSION_GRANTED) {
-                            locationText = "Fetching live GPS..."
+                            locationText = "Fetching GPS Cordiantes"
                             fetchCurrentGpsLocation(context, handleLocationUpdate)
                         } else {
                             permissionLauncher.launch(
@@ -187,6 +384,116 @@ fun MainScreenContainer() {
                 }
             }
         }
+    }
+}
+
+suspend fun searchMapboxPlaces(
+    context: Context,
+    query: String,
+    truckLng: Double,
+    truckLat: Double
+): List<PlaceSuggestion> = withContext(Dispatchers.IO) {
+    try {
+        val resId = context.resources.getIdentifier("mapbox_access_token", "string", context.packageName)
+        val token = if (resId != 0) context.getString(resId) else ""
+        if (token.isBlank()) {
+            Log.e("HazmatSearch", "mapbox_access_token in strings.xml is missing")
+            return@withContext emptyList()
+        }
+        val encodedQuery = URLEncoder.encode(query, "UTF-8")
+        val urlString = "https://api.mapbox.com/search/geocode/v6/forward" +
+                "?q=$encodedQuery" +
+                "&proximity=$truckLng,$truckLat" +
+                "&limit=5" +
+                "&access_token=$token"
+        val connection = URL(urlString).openConnection() as HttpURLConnection
+        connection.requestMethod = "GET"
+        val responseText = connection.inputStream.bufferedReader().use { it.readText() }
+        val features = JSONObject(responseText).getJSONArray("features")
+        val results = mutableListOf<PlaceSuggestion>()
+        for (i in 0 until features.length()) {
+            val feature = features.getJSONObject(i)
+            val props = feature.getJSONObject("properties")
+            val coords = feature.getJSONObject("geometry").getJSONArray("coordinates")
+            val name = props.optString("name", "Unknown Place")
+            val fullAddress = props.optString("full_address", "")
+            val lng = coords.getDouble(0)
+            val lat = coords.getDouble(1)
+            results.add(
+                PlaceSuggestion(
+                    name = name,
+                    address = fullAddress,
+                    point = Point.fromLngLat(lng, lat)
+                )
+            )
+        }
+        results
+    } catch (e: Exception) {
+        Log.e("HazmatSearch", "failed: ${e.message}", e)
+        emptyList()
+    }
+}
+
+suspend fun fetchMapboxDirections(
+    context: Context,
+    start: Point,
+    end: Point
+): RouteResult? = withContext(Dispatchers.IO) {
+    try {
+        val resId = context.resources.getIdentifier("mapbox_access_token", "string", context.packageName)
+        val token = if (resId != 0) context.getString(resId) else ""
+        if (token.isBlank()) return@withContext null
+
+        // Mapbox Directions api call
+        val coords = "${start.longitude()},${start.latitude()};${end.longitude()},${end.latitude()}"
+//        https://api.mapbox.com/directions/v5/{profile}/{coordinates}
+        val urlString = "https://api.mapbox.com/directions/v5/mapbox/driving/" +
+                "$coords" +
+                "?steps=true" +
+                "&geometries=geojson" +
+                "&overview=full" +
+                "&access_token=$token"
+
+        val connection = URL(urlString).openConnection() as HttpURLConnection
+        connection.requestMethod = "GET"
+
+        val responseText = connection.inputStream.bufferedReader().use { it.readText() }
+        val routes = JSONObject(responseText).getJSONArray("routes")
+        if (routes.length() == 0) return@withContext null
+
+        val primaryRoute = routes.getJSONObject(0)
+        val distanceMiles = primaryRoute.getDouble("distance") * 0.000621371
+        val durationMinutes = (primaryRoute.getDouble("duration") / 60.0).toInt()
+
+        // Draw the route
+        val geometryCoords = primaryRoute.getJSONObject("geometry").getJSONArray("coordinates")
+        val routePoints = mutableListOf<Point>()
+        for (i in 0 until geometryCoords.length()) {
+            val pair = geometryCoords.getJSONArray(i)
+            routePoints.add(Point.fromLngLat(pair.getDouble(0), pair.getDouble(1)))
+        }
+
+        // Step by step turn directions
+        val legs = primaryRoute.getJSONArray("legs")
+        val stepsList = mutableListOf<String>()
+        for (i in 0 until legs.length()) {
+            val stepsArray = legs.getJSONObject(i).getJSONArray("steps")
+            for (j in 0 until stepsArray.length()) {
+                val maneuver = stepsArray.getJSONObject(j).getJSONObject("maneuver")
+                val instruction = maneuver.getString("instruction")
+                stepsList.add("${j + 1}. $instruction")
+            }
+        }
+
+        RouteResult(
+            routePoints = routePoints,
+            steps = stepsList,
+            distanceMiles = distanceMiles,
+            durationMinutes = durationMinutes
+        )
+    } catch (e: Exception) {
+        Log.e("HazmatDirections", "Directions API failed: ${e.message}", e)
+        null
     }
 }
 

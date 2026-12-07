@@ -5,13 +5,18 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 
 @Composable
-fun  AuthLogin(
+fun AuthLogin(
     onAuthSuccess: (driverId: String, truckId: String) -> Unit
 ) {
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+
     var isRegisterMode by remember { mutableStateOf(false) }
     var driverId by remember { mutableStateOf("") }
     var truckId by remember { mutableStateOf("") }
@@ -70,10 +75,43 @@ fun  AuthLogin(
 
         Button(
             onClick = {
-                if (driverId.isBlank() || truckId.isBlank() || password.isBlank()) {
+                val cleanDriverId = driverId.trim()
+                val cleanTruckId = truckId.trim()
+
+                if (cleanDriverId.isBlank() || cleanTruckId.isBlank() || password.isBlank()) {
                     errorMessage = "Driver ID, Truck ID, and Password are required"
-                } else {
-                    onAuthSuccess(driverId.trim(), truckId.trim())
+                    return@Button
+                }
+
+                coroutineScope.launch {
+                    val dao = AppDatabase.getDatabase(context.applicationContext).loginDao()
+
+                    if (isRegisterMode) {
+                        val newUser = User(
+                            driverId = cleanDriverId,
+                            truckId = cleanTruckId,
+                            passwordHash = password,
+                            isLoggedIn = true
+                        )
+                        dao.logoutAll()
+                        dao.saveUser(newUser)
+                        onAuthSuccess(cleanDriverId, cleanTruckId)
+                    } else {
+                        val existingUser = dao.getUserById(cleanDriverId)
+                        if (existingUser != null && existingUser.passwordHash == password) {
+                            dao.logoutAll()
+                            dao.saveUser(
+                                existingUser.copy(
+                                    truckId = cleanTruckId,
+                                    isLoggedIn = true,
+                                    lastUpdated = System.currentTimeMillis()
+                                )
+                            )
+                            onAuthSuccess(cleanDriverId, cleanTruckId)
+                        } else {
+                            errorMessage = "Invalid credentials or driver not registered locally"
+                        }
+                    }
                 }
             },
             modifier = Modifier.fillMaxWidth()

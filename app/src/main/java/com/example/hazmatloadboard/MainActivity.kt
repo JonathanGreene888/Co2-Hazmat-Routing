@@ -92,14 +92,34 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             HazmatLoadBoardTheme {
-                MainScreenContainer()
+                var isLoggedIn by remember { mutableStateOf(false) }
+                var activeDriverId by remember { mutableStateOf("") }
+                var activeTruckId by remember { mutableStateOf("") }
+
+                if (isLoggedIn) {
+                    MainScreenContainer(
+                        driverId = activeDriverId,
+                        truckId = activeTruckId
+                    )
+                } else {
+                    AuthLogin(
+                        onAuthSuccess = { driverId, truckId ->
+                            activeDriverId = driverId
+                            activeTruckId = truckId
+                            isLoggedIn = true
+                        }
+                    )
+                }
             }
         }
     }
 }
 
 @Composable
-fun MainScreenContainer() {
+fun MainScreenContainer(
+    driverId: String = "",
+    truckId: String = ""
+) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
 

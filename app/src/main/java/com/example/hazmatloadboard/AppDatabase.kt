@@ -5,10 +5,11 @@ import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
 
-@Database(entities = [LocationRecord::class, User::class], version = 2, exportSchema = false)
+@Database(entities = [LocationRecord::class, User::class, DeliveryFill::class], version = 3, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun locationDao(): LocationDao
     abstract fun loginDao(): LoginDao
+    abstract fun fillDao(): FillDao
 
     companion object {
         @Volatile

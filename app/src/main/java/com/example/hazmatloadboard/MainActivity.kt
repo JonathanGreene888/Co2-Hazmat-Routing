@@ -141,6 +141,7 @@ fun MainScreenContainer(
     var activeField by remember { mutableStateOf("start") }
 
     var currentRoute by remember { mutableStateOf<RouteResult?>(null) }
+    var showFillScreen by remember { mutableStateOf(false) }
 
     // Mapbox viewport centered at Thornton/Denver on  start
     val mapViewportState = rememberMapViewportState {
@@ -210,11 +211,28 @@ fun MainScreenContainer(
     }
 
     Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-        ) {
+        if (showFillScreen) {
+            Box(modifier = Modifier.padding(innerPadding)) {
+                FillScreen(
+                    driverId = driverId,
+                    truckId = truckId,
+                    customerName = endQuery.ifBlank { "Stop #1 Jimmy Johns" },
+                    currentLat = currentLat,
+                    currentLng = currentLng,
+                    onFillSaved = {
+                        showFillScreen = false
+                    },
+                    onCancel = {
+                        showFillScreen = false
+                    }
+                )
+            }
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
             // Full screen Mapbox Map for easy navigation
             MapboxMap(
                 modifier = Modifier.fillMaxSize(),
@@ -317,6 +335,14 @@ fun MainScreenContainer(
                     }
 
                     Button(
+                        onClick = { showFillScreen = true },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Arrived")
+                    }
+
+
+                    Button(
                         onClick = {
                             Log.d("HazmatRoute", "Start: $startPoint | End: $endPoint")
                             val start = startPoint
@@ -401,6 +427,7 @@ fun MainScreenContainer(
                     }) {
                         Text(text = "Get Current Location")
                     }
+                }
                 }
             }
         }

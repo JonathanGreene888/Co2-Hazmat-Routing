@@ -28,7 +28,8 @@ fun ManifestScreenDrawer(
     driverId: String,
     truckId: String,
     stops: List<ManifestStop>,
-    onRouteStopSelected: (ManifestStop) -> Unit
+    onRouteStopSelected: (ManifestStop) -> Unit,
+    onCloseDrawer: () -> Unit = {}
 ) {
     ModalDrawerSheet(
         modifier = Modifier.width(320.dp)
@@ -50,6 +51,14 @@ fun ManifestScreenDrawer(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                Spacer(modifier = Modifier.height(12.dp))
+
+                FilledTonalButton(
+                    onClick = onCloseDrawer,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Click to Close")
+                }
             }
         }
 

@@ -62,7 +62,13 @@ import androidx.compose.material3.HorizontalDivider
 
 import androidx.compose.ui.graphics.Color
 import com.mapbox.maps.extension.compose.annotation.generated.PolylineAnnotation
+
+// for collapsable cards
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 // imports must be at the top of the file or else it wont read them
+
+
 
 data class PlaceSuggestion(
     val name: String,
@@ -146,6 +152,9 @@ fun MainScreenContainer(
     var endQuery by remember { mutableStateOf("") }
     var startPoint by remember { mutableStateOf<Point?>(null) }
     var endPoint by remember { mutableStateOf<Point?>(null) }
+
+    // card collapsable flag
+    var isTopCardExpanded by remember { mutableStateOf(true) }
 
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val manifestStops = remember {
@@ -241,12 +250,17 @@ fun MainScreenContainer(
     }
     ModalNavigationDrawer(
         drawerState = drawerState,
+        // prevents a bug which caused problems when panning
+        gesturesEnabled = false,
         drawerContent = {
             ManifestScreenDrawer(
                 driverId = driverId,
                 truckId = truckId,
                 stops = manifestStops,
-                onRouteStopSelected = handleSelectManifestStop
+                onRouteStopSelected = handleSelectManifestStop,
+                onCloseDrawer = {
+                    coroutineScope.launch { drawerState.close() }
+                }
             )
         }
     ) {
@@ -337,9 +351,21 @@ fun MainScreenContainer(
                             }
                             Text(
                                 text = "Manifest & Route",
-                                style = MaterialTheme.typography.titleMedium
+                                style = MaterialTheme.typography.titleMedium,
+                                        modifier = Modifier.weight(1f)
                             )
+                            IconButton(
+                                onClick = { isTopCardExpanded = !isTopCardExpanded }
+                            ) {
+                                Icon(
+                                    imageVector = if (isTopCardExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                                    contentDescription = if (isTopCardExpanded) "Collapse Route Panel" else "Expand Route Panel"
+                                )
+                            }
                         }
+                        if (isTopCardExpanded) {
+
+
 
                         OutlinedTextField(
                             value = startQuery,
@@ -415,6 +441,30 @@ fun MainScreenContainer(
                             }
                         }
                     }
+                            Button(onClick = {
+                                val fineCheck = ContextCompat.checkSelfPermission(
+                                    context,
+                                    Manifest.permission.ACCESS_FINE_LOCATION
+                                )
+                                val coarseCheck = ContextCompat.checkSelfPermission(
+                                    context,
+                                    Manifest.permission.ACCESS_COARSE_LOCATION
+                                )
+
+                                if (fineCheck == PackageManager.PERMISSION_GRANTED || coarseCheck == PackageManager.PERMISSION_GRANTED) {
+                                    locationText = "Fetching GPS Cordiantes"
+                                    fetchCurrentGpsLocation(context, handleLocationUpdate)
+                                } else {
+                                    permissionLauncher.launch(
+                                        arrayOf(
+                                            Manifest.permission.ACCESS_FINE_LOCATION,
+                                            Manifest.permission.ACCESS_COARSE_LOCATION
+                                        )
+                                    )
+                                }
+                            },modifier = Modifier.fillMaxWidth()) {
+                                Text(text = "Get Current Location")
+                            }
 
                     Button(
                         onClick = { showFillScreen = true },
@@ -440,8 +490,10 @@ fun MainScreenContainer(
                     ) {
                         Text("Calculate Hazmat Route")
                     }
+                        }
                 }
             }
+                // bottom card
             Card(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -489,31 +541,6 @@ fun MainScreenContainer(
                     }
 
                     Spacer(modifier = Modifier.height(12.dp))
-
-                    Button(onClick = {
-                        val fineCheck = ContextCompat.checkSelfPermission(
-                            context,
-                            Manifest.permission.ACCESS_FINE_LOCATION
-                        )
-                        val coarseCheck = ContextCompat.checkSelfPermission(
-                            context,
-                            Manifest.permission.ACCESS_COARSE_LOCATION
-                        )
-
-                        if (fineCheck == PackageManager.PERMISSION_GRANTED || coarseCheck == PackageManager.PERMISSION_GRANTED) {
-                            locationText = "Fetching GPS Cordiantes"
-                            fetchCurrentGpsLocation(context, handleLocationUpdate)
-                        } else {
-                            permissionLauncher.launch(
-                                arrayOf(
-                                    Manifest.permission.ACCESS_FINE_LOCATION,
-                                    Manifest.permission.ACCESS_COARSE_LOCATION
-                                )
-                            )
-                        }
-                    }) {
-                        Text(text = "Get Current Location")
-                    }
                 }
                 }
             }

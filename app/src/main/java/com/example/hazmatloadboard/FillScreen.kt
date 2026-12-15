@@ -19,7 +19,8 @@ fun FillScreen(
     defaultCapacity: String = "90",
     currentLat: Double = 0.0,
     currentLng: Double = 0.0,
-    onFillSaved: () -> Unit,
+    onFillSaved: (Int) -> Unit,
+    projectedLbs: Int = 0,
     onCancel: () -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -110,7 +111,7 @@ fun FillScreen(
                             isSynced = false
                         )
                     )
-                    onFillSaved()
+                    onFillSaved(delivered.toInt())
                 }
             },
             modifier = Modifier.fillMaxWidth()

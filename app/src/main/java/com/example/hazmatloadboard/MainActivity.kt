@@ -44,6 +44,17 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.clickable
 
+// drawer
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.rememberDrawerState
+
+// hamburger
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+
 // gps card imports
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.TextButton
@@ -95,6 +106,7 @@ class MainActivity : ComponentActivity() {
                 var isLoggedIn by remember { mutableStateOf(false) }
                 var activeDriverId by remember { mutableStateOf("") }
                 var activeTruckId by remember { mutableStateOf("") }
+                var selectedStop by remember { mutableStateOf<ManifestStop?>(null) }
 
                 if (isLoggedIn) {
                     MainScreenContainer(
@@ -133,6 +145,15 @@ fun MainScreenContainer(
     var endQuery by remember { mutableStateOf("") }
     var startPoint by remember { mutableStateOf<Point?>(null) }
     var endPoint by remember { mutableStateOf<Point?>(null) }
+
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    val manifestStops = remember {
+        mutableStateListOf(
+            ManifestStop(1, "Jimmy Johns", "123 Main St, Thornton, CO", 150),
+            ManifestStop(2, "7-Eleven #402", "456 Washington St, Denver, CO", 200)
+        )
+    }
+    var activeStopNumber by remember { mutableStateOf<Int?>(null) }
 
 
     var suggestions by remember { mutableStateOf<List<PlaceSuggestion>>(emptyList()) }
@@ -176,6 +197,14 @@ fun MainScreenContainer(
         }
     }
 
+    val handleSelectManifestStop: (ManifestStop) -> Unit = { stop ->
+        activeStopNumber = stop.stopNumber
+        endQuery = stop.address
+        endPoint = stop.point
+        activeField = "end"
+        coroutineScope.launch { drawerState.close() }
+    }
+
     // Helper to update UI state and keep the GPS point to Room offline storage
     val handleLocationUpdate: (Double, Double) -> Unit = { lat, lng ->
         locationText = "Lat: $lat\nLng: $lng"
@@ -209,18 +238,42 @@ fun MainScreenContainer(
             locationText = "Permission Denied. Cannot track load matching."
         }
     }
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        drawerContent = {
+            ManifestScreenDrawer(
+                driverId = driverId,
+                truckId = truckId,
+                stops = manifestStops,
+                onRouteStopSelected = handleSelectManifestStop
+            )
+        }
+    ) {
 
     Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
         if (showFillScreen) {
             Box(modifier = Modifier.padding(innerPadding)) {
+                val selectedStop = manifestStops.find { it.stopNumber == activeStopNumber }
+
                 FillScreen(
                     driverId = driverId,
                     truckId = truckId,
-                    customerName = endQuery.ifBlank { "Stop #1 Jimmy Johns" },
+                    customerName = selectedStop?.customerName ?: endQuery.ifBlank { "Stop #1 Jimmy Johns" },
+                    projectedLbs = selectedStop?.estimatedLbs ?: 0,
                     currentLat = currentLat,
                     currentLng = currentLng,
-                    onFillSaved = {
+                    onFillSaved = { actualDeliveredLbs ->
+                        activeStopNumber?.let { completedNum ->
+                            val index = manifestStops.indexOfFirst { it.stopNumber == completedNum }
+                            if (index != -1) {
+                                manifestStops[index] = manifestStops[index].copy(
+                                    isCompleted = true,
+                                    deliveredLbs = actualDeliveredLbs
+                                )
+                            }
+                        }
                         showFillScreen = false
+                        coroutineScope.launch { drawerState.open() }
                     },
                     onCancel = {
                         showFillScreen = false
@@ -250,19 +303,43 @@ fun MainScreenContainer(
                 }
             }
 
-            // Start / End Route Card at the top
-            Card(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(16.dp)
-                    .fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+
+                // Start / End Route Card at the top
+                Card(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(16.dp)
+                        .fillMaxWidth()
                 ) {
-                    OutlinedTextField(
-                        value = startQuery,
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        // Header row with Hamburger Button to open Manifest Drawer
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            IconButton(
+                                onClick = {
+                                    coroutineScope.launch {
+                                        drawerState.open()
+                                    }
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Menu,
+                                    contentDescription = "Open Load Manifest"
+                                )
+                            }
+                            Text(
+                                text = "Manifest & Route",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                        }
+
+                        OutlinedTextField(
+                            value = startQuery,
                         onValueChange = {
                             startQuery = it
                             activeField = "start"
@@ -293,6 +370,8 @@ fun MainScreenContainer(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
+
+
 
                     // Autocomplete suggestions dropdown for addresses
                     if (suggestions.isNotEmpty()) {
@@ -432,7 +511,12 @@ fun MainScreenContainer(
             }
         }
     }
+    }
 }
+
+
+
+
 
 suspend fun searchMapboxPlaces(
     context: Context,

@@ -74,7 +74,8 @@ data class RouteResult(
     val routePoints: List<Point>,
     val steps: List<String>,
     val distanceMiles: Double,
-    val durationMinutes: Int
+    val durationMinutes: Int,
+    val routeWarnings: List<String> = emptyList()
 )
 
 class MainActivity : ComponentActivity() {
@@ -293,10 +294,12 @@ fun MainScreenContainer(
             ) {
                 currentRoute?.let { route ->
                     if (route.routePoints.size >= 2) {
+                        val isRerouted = route.routeWarnings.any { it.contains("Loveland Pass", ignoreCase = true) }
                         PolylineAnnotation(
                             points = route.routePoints
                         ) {
-                            lineColor = Color(0xFF1E88E5)
+                            // TODO: Find a better color for rerouted
+                            lineColor = if (isRerouted) Color(0xFFD32F2F) else Color(0xFF1E88E5)
                             lineWidth = 6.0
                         }
                     }
@@ -453,8 +456,6 @@ fun MainScreenContainer(
                         text = "Bulk CO2 Hazmat Routing Active",
                         style = MaterialTheme.typography.titleMedium
                     )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(text = locationText)
                     // Display Step by Step Directions
                     currentRoute?.let { route ->
                         Spacer(modifier = Modifier.height(8.dp))
@@ -464,10 +465,17 @@ fun MainScreenContainer(
                             text = String.format("Route: %.1f mi • %d min", route.distanceMiles, route.durationMinutes),
                             style = MaterialTheme.typography.titleSmall
                         )
+                        route.routeWarnings.forEach { notice ->
+                            Text(
+                                text = notice,
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
                         LazyColumn(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(max = 140.dp)
+                                .heightIn(max = 85.dp)
                                 .padding(top = 4.dp)
                         ) {
                             items(route.steps) { step ->
@@ -576,11 +584,35 @@ suspend fun fetchMapboxDirections(
         if (token.isBlank()) return@withContext null
 
         // Mapbox Directions api call
-        val coords = "${start.longitude()},${start.latitude()};${end.longitude()},${end.latitude()}"
-//        https://api.mapbox.com/directions/v5/{profile}/{coordinates}
+        // Colorado specific bypass reQuired
+        // US-6 Loveland Pass coordinates is mandatory hazmat bypass for I-70 Eisenhower Tunnel
+        val lovelandPass = Point.fromLngLat(-105.8792, 39.6636)
+
+        // TODO: swap hard values for variables to simplify adding new rules.
+        // returns true if start and end are on opposite sides of the Eisenhower Tunnel -105.85 to -105.95
+        val crossesEisenhowerTunnel = (start.longitude() > -105.85 && end.longitude() < -105.95) ||
+                (start.longitude() < -105.95 && end.longitude() > -105.85)
+
+        // returns true if both points are within the I-70 corridor's north south latitude area 39.4 to 40.1
+        val isNearI70Latitude = start.latitude() in 39.4..40.1 && end.latitude() in 39.4..40.1
+
+        val isLovelandDetour = crossesEisenhowerTunnel && isNearI70Latitude
+
+        val waypoints = if (isLovelandDetour) {
+            listOf(start, lovelandPass, end)
+        } else {
+            listOf(start, end)
+        }
+
+        // shortened to prevent naming confusion
+        val coords = waypoints.joinToString(";") { "${it.longitude()},${it.latitude()}" }
+
+        //val coords = "${start.longitude()},${start.latitude()};${end.longitude()},${end.latitude()}"
+        //https://api.mapbox.com/directions/v5/{profile}/{coordinates}
         val urlString = "https://api.mapbox.com/directions/v5/mapbox/driving/" +
                 "$coords" +
                 "?steps=true" +
+                "&alternatives=true" +
                 "&geometries=geojson" +
                 "&overview=full" +
                 "&access_token=$token"
@@ -592,7 +624,71 @@ suspend fun fetchMapboxDirections(
         val routes = JSONObject(responseText).getJSONArray("routes")
         if (routes.length() == 0) return@withContext null
 
-        val primaryRoute = routes.getJSONObject(0)
+        // Check if a route goes through any roundabouts also known as rotaries
+        fun hasRoundabout(routeJson: JSONObject): Boolean {
+            val routeLegs = routeJson.getJSONArray("legs")
+            for (i in 0 until routeLegs.length()) {
+                val routeSteps = routeLegs.getJSONObject(i).getJSONArray("steps")
+                for (j in 0 until routeSteps.length()) {
+                    val maneuver = routeSteps.getJSONObject(j).getJSONObject("maneuver")
+                    val type = maneuver.optString("type", "").lowercase()
+                    val instruction = maneuver.optString("instruction", "").lowercase()
+                    if (type == "roundabout" || type == "rotary" || instruction.contains("roundabout")) {
+                        return true
+                    }
+                }
+            }
+            return false
+        }
+
+        // Checks if a route JSON object uses major highways/interstates
+        fun isHighwayRoute(routeJson: JSONObject): Boolean {
+            val routeLegs = routeJson.getJSONArray("legs")
+            for (i in 0 until routeLegs.length()) {
+                val routeSteps = routeLegs.getJSONObject(i).getJSONArray("steps")
+                for (j in 0 until routeSteps.length()) {
+                    val roadRef = routeSteps.getJSONObject(j).optString("ref", "")
+                    val roadName = routeSteps.getJSONObject(j).optString("name", "")
+                    val combined = "$roadRef $roadName".uppercase()
+                    // Some possible missing names may need added
+                    if (combined.contains("I-") || combined.contains("US-") || combined.contains("HWY") || combined.contains("EXPY")) {
+                        return true
+                    }
+                }
+            }
+            return false
+        }
+
+        // Filter out roundabout routes first and only fall back to all routes only if every option has a roundabout included
+        val allRoutes = (0 until routes.length()).map { routes.getJSONObject(it) }
+        val noRoundaboutRoutes = allRoutes.filter { !hasRoundabout(it) }
+        // Split possible routes into highway vs surface street choices based on turn by turn
+        val candidateRoutes = noRoundaboutRoutes.ifEmpty { allRoutes }
+        //val candidateRoutes = (0 until routes.length()).map { routes.getJSONObject(it) }
+        val shortestRoute = candidateRoutes.minByOrNull { it.getDouble("distance") } ?: routes.getJSONObject(0)
+        val highwayRoute = candidateRoutes.filter { isHighwayRoute(it) }.minByOrNull { it.getDouble("distance") }
+
+        // Choose the highway route if it is within 3.0 miles of the shortest street route as that is a reasonable rereoute
+        // Converts meters to miles for simplicity
+        val maxAllowedGapMeters = 3.0 * 1609.34
+        val primaryRoute = if (
+            highwayRoute != null &&
+            (highwayRoute.getDouble("distance") - shortestRoute.getDouble("distance")) <= maxAllowedGapMeters
+        ) {
+            highwayRoute
+        } else {
+            shortestRoute
+        }
+
+        // Warning of detour
+        val warnings = mutableListOf<String>()
+        if (isLovelandDetour) {
+            warnings.add("WARNING ⚠ Detoured via US-6 Loveland Pass Eisenhower Tunnel for Hazmat Restriction")
+        }
+        if (noRoundaboutRoutes.isEmpty() && hasRoundabout(primaryRoute)) {
+            warnings.add("WARNING ⚠ Roundabouts Unavoidable")
+        }
+
         val distanceMiles = primaryRoute.getDouble("distance") * 0.000621371
         val durationMinutes = (primaryRoute.getDouble("duration") / 60.0).toInt()
 
@@ -620,7 +716,8 @@ suspend fun fetchMapboxDirections(
             routePoints = routePoints,
             steps = stepsList,
             distanceMiles = distanceMiles,
-            durationMinutes = durationMinutes
+            durationMinutes = durationMinutes,
+            routeWarnings = warnings
         )
     } catch (e: Exception) {
         Log.e("HazmatDirections", "Directions API failed: ${e.message}", e)

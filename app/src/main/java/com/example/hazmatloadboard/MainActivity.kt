@@ -66,6 +66,10 @@ import com.mapbox.maps.extension.compose.annotation.generated.PolylineAnnotation
 // for collapsable cards
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+
+import java.util.Locale
+// needed to close keybord on enter
+import androidx.compose.ui.platform.LocalFocusManager
 // imports must be at the top of the file or else it wont read them
 
 
@@ -140,6 +144,7 @@ fun MainScreenContainer(
     truckId: String = ""
 ) {
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
     val coroutineScope = rememberCoroutineScope()
 
     // Hold coordinates for text box and camera
@@ -479,6 +484,7 @@ fun MainScreenContainer(
                             Log.d("HazmatRoute", "Start: $startPoint | End: $endPoint")
                             val start = startPoint
                             val end = endPoint
+                            focusManager.clearFocus()
                             if (start != null && end != null) {
                                 coroutineScope.launch {
                                     currentRoute = fetchMapboxDirections(context, start, end)
@@ -566,10 +572,17 @@ suspend fun searchMapboxPlaces(
             Log.e("HazmatSearch", "mapbox_access_token in strings.xml is missing")
             return@withContext emptyList()
         }
+
+        val lang = Locale.getDefault().language.ifBlank { "en" }
+        val hasValidGps = truckLat != 0.0 && truckLng != 0.0
+        val proximityParam = if (hasValidGps) "&proximity=$truckLng,$truckLat" else ""
+
         val encodedQuery = URLEncoder.encode(query, "UTF-8")
         val urlString = "https://api.mapbox.com/search/geocode/v6/forward" +
                 "?q=$encodedQuery" +
-                "&proximity=$truckLng,$truckLat" +
+                proximityParam +
+                "&country=us" +
+                "&language=$lang" +
                 "&limit=5" +
                 "&access_token=$token"
         val connection = URL(urlString).openConnection() as HttpURLConnection
